@@ -4,119 +4,26 @@ import Image from "next/image";
 import type Konva from "konva";
 import { useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import { Arrow, Circle, Image as KonvaImage, Layer, Line, Rect, Stage, Text, Transformer } from "react-konva";
-
-type EditorAsset = {
-  id: string;
-  name: string;
-  src: string;
-};
-
-type EditorAssetGroup = {
-  id: string;
-  label: string;
-  items: EditorAsset[];
-};
-
-type ToolPanel = "backgrounds" | "draw" | "upload" | "text" | "elements";
-type ToolMode = "select" | "draw";
-
-type BaseElement = {
-  id: string;
-  kind: "asset" | "upload" | "text" | "arrow" | "line" | "rect" | "circle";
-  x: number;
-  y: number;
-  rotation: number;
-  scaleX: number;
-  scaleY: number;
-};
-
-type ImageElement = BaseElement & {
-  kind: "asset" | "upload";
-  src: string;
-  width: number;
-  height: number;
-  label: string;
-};
-
-type TextElement = BaseElement & {
-  kind: "text";
-  text: string;
-  width: number;
-  fontSize: number;
-  fontFamily: string;
-  fill: string;
-};
-
-type StrokeElement = BaseElement & {
-  kind: "arrow" | "line";
-  points: number[];
-  stroke: string;
-  strokeWidth: number;
-  dash: number[];
-  pointerAtEnding: boolean;
-  tension: number;
-};
-
-type RectElement = BaseElement & {
-  kind: "rect";
-  width: number;
-  height: number;
-  stroke: string;
-  strokeWidth: number;
-  fill: string;
-  dash: number[];
-  opacity: number;
-  cornerRadius: number;
-};
-
-type CircleElement = BaseElement & {
-  kind: "circle";
-  radius: number;
-  stroke: string;
-  strokeWidth: number;
-  fill: string;
-  dash: number[];
-  opacity: number;
-};
-
-type EditorElement = ImageElement | TextElement | StrokeElement | RectElement | CircleElement;
-
-type DrawStroke = {
-  id: string;
-  points: number[];
-  stroke: string;
-  strokeWidth: number;
-};
-
-type TacticalEditorClientProps = {
-  backgrounds: EditorAsset[];
-  shapeGroups: EditorAssetGroup[];
-};
-
-const TOOL_PANELS: Array<{ id: ToolPanel; label: string }> = [
-  { id: "backgrounds", label: "Background" },
-  { id: "draw", label: "Dibujar" },
-  { id: "upload", label: "Upload" },
-  { id: "text", label: "Text" },
-  { id: "elements", label: "Elements" },
-];
-
-const FONT_OPTIONS = ["Arial", "Verdana", "Trebuchet MS", "Georgia", "Impact"];
-
-const CATEGORY_HINTS: Record<string, string> = {
-  goalkeepers: "Porteros y acciones base",
-  balones: "Balones para referencias de disparo",
-  conos: "Conos y marcadores",
-  vallas: "Vallas para desplazamientos",
-  picas: "Picas y referencias verticales",
-  aros: "Aros de coordinacion",
-  escaleras: "Escaleras de agilidad",
-  reboteador: "Superficies de rebote",
-  cajas: "Cajas y bloques",
-  bossu: "Elementos propioceptivos",
-  lona: "Lonas y zonas objetivo",
-  muñeco: "Muñecos de oposicion",
-};
+import type {
+  ArrowHeadType,
+  CircleElement,
+  EditorAsset,
+  EditorElement,
+  LinePattern,
+  RectElement,
+  StrokeElement,
+  TacticalEditorClientProps,
+  TextElement,
+  ToolPanel,
+} from "./types";
+import { FONT_OPTIONS, CATEGORY_HINTS, TOOL_PANELS } from "./constants";
+import {
+  buildCurvePoints,
+  createStrokeElement,
+  lineAngleDegrees,
+  markerSize,
+  toDash,
+} from "./geometry";
 
 function createId(prefix: string) {
   if (typeof crypto !== "undefined" && "randomUUID" in crypto) {
@@ -131,7 +38,7 @@ function isTextElement(element: EditorElement | null): element is TextElement {
 }
 
 function isStrokeElement(element: EditorElement | null): element is StrokeElement {
-  return element?.kind === "arrow" || element?.kind === "line";
+  return element?.kind === "arrow" || element?.kind === "line" || element?.kind === "draw";
 }
 
 function isFillElement(element: EditorElement | null): element is RectElement | CircleElement {
@@ -220,27 +127,27 @@ function CanvasImageShape({
   return <KonvaImage ref={shapeRef} image={image} {...props} />;
 }
 
+
+
 export function TacticalEditorClient({ backgrounds, shapeGroups }: TacticalEditorClientProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const stageRef = useRef<Konva.Stage | null>(null);
   const transformerRef = useRef<Konva.Transformer | null>(null);
   const nodeRefs = useRef<Record<string, Konva.Node | null>>({});
 
-  const [activePanel, setActivePanel] = useState<ToolPanel>("backgrounds");
-  const [toolMode, setToolMode] = useState<ToolMode>("select");
+  const [activePanel, setActivePanel] = useState<ToolPanel>("elements");
+  const [isMenuCollapsed, setIsMenuCollapsed] = useState(false);
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [draggedLayerId, setDraggedLayerId] = useState<string | null>(null);
+  const [dragOverLayerId, setDragOverLayerId] = useState<string | null>(null);
   const [backgroundSrc, setBackgroundSrc] = useState<string>(backgrounds[0]?.src ?? "");
   const [elements, setElements] = useState<EditorElement[]>([]);
-  const [drawings, setDrawings] = useState<DrawStroke[]>([]);
-  const [drawColor, setDrawColor] = useState("#f97316");
-  const [drawSize, setDrawSize] = useState(5);
   const [textDraft, setTextDraft] = useState("Bloqueo frontal");
   const [fontFamily, setFontFamily] = useState(FONT_OPTIONS[0]);
   const [fontSize, setFontSize] = useState(26);
   const [fontColor, setFontColor] = useState("#ffffff");
   const [assetSearch, setAssetSearch] = useState("");
   const [stageSize, setStageSize] = useState({ width: 960, height: 600 });
-  const [isDrawing, setIsDrawing] = useState(false);
 
   const deferredAssetSearch = useDeferredValue(assetSearch.trim().toLowerCase());
 
@@ -260,6 +167,10 @@ export function TacticalEditorClient({ backgrounds, shapeGroups }: TacticalEdito
       }))
       .filter((group) => group.items.length > 0);
   }, [deferredAssetSearch, shapeGroups]);
+
+  const orderedLayers = useMemo(() => {
+    return [...elements].reverse();
+  }, [elements]);
 
   useEffect(() => {
     const element = containerRef.current;
@@ -287,6 +198,13 @@ export function TacticalEditorClient({ backgrounds, shapeGroups }: TacticalEdito
     }
 
     if (!selectedId) {
+      transformer.nodes([]);
+      transformer.getLayer()?.batchDraw();
+      return;
+    }
+
+    const selected = elements.find((item) => item.id === selectedId) ?? null;
+    if (isStrokeElement(selected) || selected?.locked) {
       transformer.nodes([]);
       transformer.getLayer()?.batchDraw();
       return;
@@ -336,6 +254,8 @@ export function TacticalEditorClient({ backgrounds, shapeGroups }: TacticalEdito
         rotation: 0,
         scaleX: 1,
         scaleY: 1,
+        visible: true,
+        locked: false,
       },
     ]);
   };
@@ -355,6 +275,8 @@ export function TacticalEditorClient({ backgrounds, shapeGroups }: TacticalEdito
         rotation: 0,
         scaleX: 1,
         scaleY: 1,
+        visible: true,
+        locked: false,
       },
     ]);
   };
@@ -378,54 +300,31 @@ export function TacticalEditorClient({ backgrounds, shapeGroups }: TacticalEdito
         rotation: 0,
         scaleX: 1,
         scaleY: 1,
+        visible: true,
+        locked: false,
       },
     ]);
 
     setSelectedId(nextId);
   };
 
-  const addArrowElement = (variant: "solid" | "dashed" | "curve") => {
-    const basePoints = variant === "curve" ? [0, 0, 72, -52, 150, 28, 220, -12] : [0, 0, 220, 0];
+  const addArrowElement = (variant: "solid" | "dashed") => {
+    const startX = stageSize.width / 2 - 130;
+    const startY = stageSize.height / 2;
+    const endX = stageSize.width / 2 + 130;
+    const endY = stageSize.height / 2;
+    const pattern: LinePattern = variant === "dashed" ? "dashed" : "solid";
 
-    setElements((current) => [
-      ...current,
-      {
-        id: createId("arrow"),
-        kind: "arrow",
-        x: stageSize.width / 2 - 110,
-        y: stageSize.height / 2,
-        points: basePoints,
-        stroke: variant === "dashed" ? "#f97316" : "#0f172a",
-        strokeWidth: variant === "curve" ? 5 : 4,
-        dash: variant === "dashed" ? [14, 10] : [],
-        pointerAtEnding: true,
-        tension: variant === "curve" ? 0.45 : 0,
-        rotation: 0,
-        scaleX: 1,
-        scaleY: 1,
-      },
-    ]);
+    setElements((current) => [...current, createStrokeElement(createId, "arrow", startX, startY, endX, endY, "#2563eb", 4, pattern)]);
   };
 
   const addLineElement = () => {
-    setElements((current) => [
-      ...current,
-      {
-        id: createId("line"),
-        kind: "line",
-        x: stageSize.width / 2 - 120,
-        y: stageSize.height / 2,
-        points: [0, 0, 240, 0],
-        stroke: "#2563eb",
-        strokeWidth: 4,
-        dash: [10, 8],
-        pointerAtEnding: false,
-        tension: 0,
-        rotation: 0,
-        scaleX: 1,
-        scaleY: 1,
-      },
-    ]);
+    const startX = stageSize.width / 2 - 140;
+    const startY = stageSize.height / 2;
+    const endX = stageSize.width / 2 + 140;
+    const endY = stageSize.height / 2;
+
+    setElements((current) => [...current, createStrokeElement(createId, "line", startX, startY, endX, endY, "#2563eb", 4, "discontinuous")]);
   };
 
   const addRectElement = () => {
@@ -442,11 +341,13 @@ export function TacticalEditorClient({ backgrounds, shapeGroups }: TacticalEdito
         strokeWidth: 4,
         fill: "#22c55e",
         dash: [10, 6],
-        opacity: 0.2,
+        opacity: 1,
         cornerRadius: 18,
         rotation: 0,
         scaleX: 1,
         scaleY: 1,
+        visible: true,
+        locked: false,
       },
     ]);
   };
@@ -464,73 +365,17 @@ export function TacticalEditorClient({ backgrounds, shapeGroups }: TacticalEdito
         strokeWidth: 4,
         fill: "#dc2626",
         dash: [],
-        opacity: 0.2,
+        opacity: 1,
         rotation: 0,
         scaleX: 1,
         scaleY: 1,
+        visible: true,
+        locked: false,
       },
     ]);
-  };
-
-  const handleStageMouseDown = () => {
-    if (toolMode !== "draw") {
-      return;
-    }
-
-    const stage = stageRef.current;
-    const point = stage?.getPointerPosition();
-    if (!point) return;
-
-    setIsDrawing(true);
-    setSelectedId(null);
-    setDrawings((current) => [
-      ...current,
-      {
-        id: createId("stroke"),
-        points: [point.x, point.y],
-        stroke: drawColor,
-        strokeWidth: drawSize,
-      },
-    ]);
-  };
-
-  const handleStageMouseMove = () => {
-    if (!isDrawing || toolMode !== "draw") {
-      return;
-    }
-
-    const stage = stageRef.current;
-    const point = stage?.getPointerPosition();
-    if (!point) return;
-
-    setDrawings((current) => {
-      const next = [...current];
-      const lastStroke = next.at(-1);
-
-      if (!lastStroke) {
-        return current;
-      }
-
-      next[next.length - 1] = {
-        ...lastStroke,
-        points: [...lastStroke.points, point.x, point.y],
-      };
-
-      return next;
-    });
-  };
-
-  const handleStageMouseUp = () => {
-    if (toolMode === "draw") {
-      setIsDrawing(false);
-    }
   };
 
   const handleStageClick = (event: Konva.KonvaEventObject<MouseEvent | TouchEvent>) => {
-    if (toolMode === "draw") {
-      return;
-    }
-
     const target = event.target;
     const isBackground = target.name() === "editor-background";
     const isStage = target === target.getStage();
@@ -575,25 +420,146 @@ export function TacticalEditorClient({ backgrounds, shapeGroups }: TacticalEdito
 
   const clearBoard = () => {
     setElements([]);
-    setDrawings([]);
     setSelectedId(null);
   };
 
+  const bringElementToFront = (id: string) => {
+    setElements((current) => {
+      const target = current.find((item) => item.id === id);
+      if (!target) return current;
+
+      return [...current.filter((item) => item.id !== id), target];
+    });
+  };
+
+  const sendElementToBack = (id: string) => {
+    setElements((current) => {
+      const target = current.find((item) => item.id === id);
+      if (!target) return current;
+
+      return [target, ...current.filter((item) => item.id !== id)];
+    });
+  };
+
+  const reorderLayers = (sourceId: string, targetId: string) => {
+    if (sourceId === targetId) {
+      return;
+    }
+
+    setElements((current) => {
+      const visibleOrder = [...current].reverse();
+      const sourceIndex = visibleOrder.findIndex((item) => item.id === sourceId);
+      const targetIndex = visibleOrder.findIndex((item) => item.id === targetId);
+
+      if (sourceIndex < 0 || targetIndex < 0) {
+        return current;
+      }
+
+      const nextOrder = [...visibleOrder];
+      const [moved] = nextOrder.splice(sourceIndex, 1);
+      nextOrder.splice(targetIndex, 0, moved);
+
+      return nextOrder.reverse();
+    });
+
+    setSelectedId(sourceId);
+  };
+
+  const toggleElementVisibility = (id: string) => {
+    updateElement(id, (current) => ({ ...current, visible: !current.visible }));
+  };
+
+  const toggleElementLock = (id: string) => {
+    updateElement(id, (current) => ({ ...current, locked: !current.locked }));
+  };
+
+  const updateStrokePoints = (id: string, nextPoints: StrokeElement["points"]) => {
+    updateElement(id, (current) => {
+      if (!isStrokeElement(current)) {
+        return current;
+      }
+
+      return { ...current, points: nextPoints };
+    });
+  };
+
+  const renderCustomHead = (
+    markerId: string,
+    type: ArrowHeadType,
+    x: number,
+    y: number,
+    direction: { x: number; y: number },
+    stroke: string,
+    strokeWidth: number,
+  ) => {
+    if (type === "none" || type === "triangle") {
+      return null;
+    }
+
+    const size = markerSize(strokeWidth);
+    const angle = lineAngleDegrees(direction);
+
+    if (type === "circle") {
+      return <Circle key={markerId} x={x} y={y} radius={size * 0.38} fill={stroke} listening={false} />;
+    }
+
+    if (type === "square") {
+      return (
+        <Rect
+          key={markerId}
+          x={x}
+          y={y}
+          width={size * 0.7}
+          height={size * 0.7}
+          offsetX={(size * 0.7) / 2}
+          offsetY={(size * 0.7) / 2}
+          fill={stroke}
+          rotation={angle}
+          listening={false}
+        />
+      );
+    }
+
+    return (
+      <Line
+        key={markerId}
+        x={x}
+        y={y}
+        points={[-size * 0.45, 0, size * 0.45, 0]}
+        stroke={stroke}
+        strokeWidth={Math.max(2, strokeWidth * 0.8)}
+        rotation={angle + 90}
+        lineCap="round"
+        listening={false}
+      />
+    );
+  };
+
   const renderElement = (element: EditorElement) => {
+    if (!element.visible) {
+      return null;
+    }
+
     const commonProps = {
       x: element.x,
       y: element.y,
       rotation: element.rotation,
       scaleX: element.scaleX,
       scaleY: element.scaleY,
-      draggable: toolMode === "select",
+      draggable: !element.locked,
       onClick: () => setSelectedId(element.id),
       onTap: () => setSelectedId(element.id),
       onDragEnd: (event: Konva.KonvaEventObject<DragEvent>) => {
+        if (element.locked) {
+          return;
+        }
         const node = event.target;
         updateElement(element.id, (current) => ({ ...current, x: node.x(), y: node.y() }));
       },
       onTransformEnd: (event: Konva.KonvaEventObject<Event>) => {
+        if (element.locked) {
+          return;
+        }
         const node = event.target;
         updateElement(element.id, (current) => ({
           ...current,
@@ -640,41 +606,231 @@ export function TacticalEditorClient({ backgrounds, shapeGroups }: TacticalEdito
     }
 
     if (element.kind === "arrow") {
+      const geometry = buildCurvePoints(element.points, element.curveStrength);
+      const dash = toDash(element.pattern);
+      const hasStartTriangle = element.startHead === "triangle";
+      const hasEndTriangle = element.endHead === "triangle";
+
       return (
-        <Arrow
-          key={element.id}
-          ref={(node) => {
-            nodeRefs.current[element.id] = node;
-          }}
-          points={element.points}
-          stroke={element.stroke}
-          fill={element.stroke}
-          strokeWidth={element.strokeWidth}
-          dash={element.dash}
-          pointerLength={14}
-          pointerWidth={14}
-          tension={element.tension}
-          {...commonProps}
-        />
+        <>
+          <Arrow
+            key={element.id}
+            ref={(node) => {
+              nodeRefs.current[element.id] = node;
+            }}
+            points={geometry.points}
+            stroke={element.stroke}
+            fill={element.stroke}
+            strokeWidth={element.strokeWidth}
+            dash={dash}
+            pointerLength={markerSize(element.strokeWidth)}
+            pointerWidth={markerSize(element.strokeWidth) * 0.7}
+            pointerAtBeginning={hasStartTriangle}
+            pointerAtEnding={hasEndTriangle}
+            lineCap="round"
+            lineJoin="round"
+            {...commonProps}
+          />
+
+          {renderCustomHead(
+            `${element.id}-start-custom`,
+            element.startHead,
+            geometry.start.x + element.x,
+            geometry.start.y + element.y,
+            geometry.startDirection,
+            element.stroke,
+            element.strokeWidth,
+          )}
+
+          {renderCustomHead(
+            `${element.id}-end-custom`,
+            element.endHead,
+            geometry.end.x + element.x,
+            geometry.end.y + element.y,
+            geometry.endDirection,
+            element.stroke,
+            element.strokeWidth,
+          )}
+
+          {selectedId === element.id ? (
+            <>
+              <Circle
+                x={geometry.start.x + element.x}
+                y={geometry.start.y + element.y}
+                radius={8}
+                fill="#c7f703"
+                stroke="#0f172a"
+                strokeWidth={2}
+                draggable={!element.locked}
+                onDragMove={(event) => {
+                  if (element.locked) {
+                    return;
+                  }
+                  const nextX = event.target.x() - element.x;
+                  const nextY = event.target.y() - element.y;
+                  updateStrokePoints(element.id, [nextX, nextY, element.points[2], element.points[3], element.points[4], element.points[5]]);
+                }}
+              />
+              <Circle
+                x={geometry.end.x + element.x}
+                y={geometry.end.y + element.y}
+                radius={8}
+                fill="#c7f703"
+                stroke="#0f172a"
+                strokeWidth={2}
+                draggable={!element.locked}
+                onDragMove={(event) => {
+                  if (element.locked) {
+                    return;
+                  }
+                  const nextX = event.target.x() - element.x;
+                  const nextY = event.target.y() - element.y;
+                  updateStrokePoints(element.id, [element.points[0], element.points[1], element.points[2], element.points[3], nextX, nextY]);
+                }}
+              />
+              <Circle
+                x={geometry.curveHandle.x + element.x}
+                y={geometry.curveHandle.y + element.y}
+                radius={7}
+                fill="#38bdf8"
+                stroke="#0f172a"
+                strokeWidth={2}
+                draggable={!element.locked}
+                onDragMove={(event) => {
+                  if (element.locked) {
+                    return;
+                  }
+                  const nextX = event.target.x() - element.x;
+                  const nextY = event.target.y() - element.y;
+                  const startX = element.points[0];
+                  const startY = element.points[1];
+                  const endX = element.points[4];
+                  const endY = element.points[5];
+                  const midX = (startX + endX) / 2;
+                  const midY = (startY + endY) / 2;
+                  const strength = Math.max(element.curveStrength, 0.01);
+                  const blendedControlX = 2 * nextX - midX;
+                  const blendedControlY = 2 * nextY - midY;
+                  const rawControlX = midX + (blendedControlX - midX) / strength;
+                  const rawControlY = midY + (blendedControlY - midY) / strength;
+
+                  updateStrokePoints(element.id, [startX, startY, rawControlX, rawControlY, endX, endY]);
+                }}
+              />
+            </>
+          ) : null}
+        </>
       );
     }
 
-    if (element.kind === "line") {
+    if (element.kind === "line" || element.kind === "draw") {
+      const geometry = buildCurvePoints(element.points, element.curveStrength);
+      const dash = toDash(element.pattern);
+
       return (
-        <Line
-          key={element.id}
-          ref={(node) => {
-            nodeRefs.current[element.id] = node;
-          }}
-          points={element.points}
-          stroke={element.stroke}
-          strokeWidth={element.strokeWidth}
-          dash={element.dash}
-          tension={element.tension}
-          lineCap="round"
-          lineJoin="round"
-          {...commonProps}
-        />
+        <>
+          <Line
+            key={element.id}
+            ref={(node) => {
+              nodeRefs.current[element.id] = node;
+            }}
+            points={geometry.points}
+            stroke={element.stroke}
+            strokeWidth={element.strokeWidth}
+            dash={dash}
+            lineCap="round"
+            lineJoin="round"
+            {...commonProps}
+          />
+
+          {renderCustomHead(
+            `${element.id}-start-custom`,
+            element.startHead,
+            geometry.start.x + element.x,
+            geometry.start.y + element.y,
+            geometry.startDirection,
+            element.stroke,
+            element.strokeWidth,
+          )}
+
+          {renderCustomHead(
+            `${element.id}-end-custom`,
+            element.endHead,
+            geometry.end.x + element.x,
+            geometry.end.y + element.y,
+            geometry.endDirection,
+            element.stroke,
+            element.strokeWidth,
+          )}
+
+          {selectedId === element.id ? (
+            <>
+              <Circle
+                x={geometry.start.x + element.x}
+                y={geometry.start.y + element.y}
+                radius={8}
+                fill="#c7f703"
+                stroke="#0f172a"
+                strokeWidth={2}
+                draggable={!element.locked}
+                onDragMove={(event) => {
+                  if (element.locked) {
+                    return;
+                  }
+                  const nextX = event.target.x() - element.x;
+                  const nextY = event.target.y() - element.y;
+                  updateStrokePoints(element.id, [nextX, nextY, element.points[2], element.points[3], element.points[4], element.points[5]]);
+                }}
+              />
+              <Circle
+                x={geometry.end.x + element.x}
+                y={geometry.end.y + element.y}
+                radius={8}
+                fill="#c7f703"
+                stroke="#0f172a"
+                strokeWidth={2}
+                draggable={!element.locked}
+                onDragMove={(event) => {
+                  if (element.locked) {
+                    return;
+                  }
+                  const nextX = event.target.x() - element.x;
+                  const nextY = event.target.y() - element.y;
+                  updateStrokePoints(element.id, [element.points[0], element.points[1], element.points[2], element.points[3], nextX, nextY]);
+                }}
+              />
+              <Circle
+                x={geometry.curveHandle.x + element.x}
+                y={geometry.curveHandle.y + element.y}
+                radius={7}
+                fill="#38bdf8"
+                stroke="#0f172a"
+                strokeWidth={2}
+                draggable={!element.locked}
+                onDragMove={(event) => {
+                  if (element.locked) {
+                    return;
+                  }
+                  const nextX = event.target.x() - element.x;
+                  const nextY = event.target.y() - element.y;
+                  const startX = element.points[0];
+                  const startY = element.points[1];
+                  const endX = element.points[4];
+                  const endY = element.points[5];
+                  const midX = (startX + endX) / 2;
+                  const midY = (startY + endY) / 2;
+                  const strength = Math.max(element.curveStrength, 0.01);
+                  const blendedControlX = 2 * nextX - midX;
+                  const blendedControlY = 2 * nextY - midY;
+                  const rawControlX = midX + (blendedControlX - midX) / strength;
+                  const rawControlY = midY + (blendedControlY - midY) / strength;
+
+                  updateStrokePoints(element.id, [startX, startY, rawControlX, rawControlY, endX, endY]);
+                }}
+              />
+            </>
+          ) : null}
+        </>
       );
     }
 
@@ -719,97 +875,101 @@ export function TacticalEditorClient({ backgrounds, shapeGroups }: TacticalEdito
     return null;
   };
 
+  const renderRailIcon = (panelId: ToolPanel) => {
+    if (panelId === "elements") {
+      return (
+        <svg viewBox="0 0 24 24" className="h-4 w-4" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+          <rect x="4" y="4" width="6" height="6" rx="1" />
+          <rect x="14" y="4" width="6" height="6" rx="1" />
+          <rect x="4" y="14" width="6" height="6" rx="1" />
+          <path d="M14 17h6" />
+        </svg>
+      );
+    }
+
+    if (panelId === "text") {
+      return (
+        <svg viewBox="0 0 24 24" className="h-4 w-4" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+          <path d="M4 6h16" />
+          <path d="M12 6v12" />
+          <path d="M8 18h8" />
+        </svg>
+      );
+    }
+
+    if (panelId === "upload") {
+      return (
+        <svg viewBox="0 0 24 24" className="h-4 w-4" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+          <path d="M12 16V5" />
+          <path d="m8 9 4-4 4 4" />
+          <rect x="4" y="16" width="16" height="4" rx="1" />
+        </svg>
+      );
+    }
+
+    if (panelId === "backgrounds") {
+      return (
+        <svg viewBox="0 0 24 24" className="h-4 w-4" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+          <rect x="3" y="4" width="18" height="16" rx="2" />
+          <circle cx="8" cy="9" r="1.5" />
+          <path d="m5 17 4-4 3 3 3-2 4 3" />
+        </svg>
+      );
+    }
+
+    return (
+      <svg viewBox="0 0 24 24" className="h-4 w-4" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+        <rect x="5" y="4" width="14" height="4" rx="1" />
+        <rect x="5" y="10" width="14" height="4" rx="1" />
+        <rect x="5" y="16" width="14" height="4" rx="1" />
+      </svg>
+    );
+  };
+
   return (
     <section className="space-y-4">
-      <header className="rounded-[28px] border border-border bg-card p-5 shadow-sm">
-        <div className="flex flex-wrap items-start justify-between gap-4">
-          <div className="max-w-3xl">
-            <p className="text-xs uppercase tracking-[0.18em] text-muted-foreground">Goalkeeper Lab</p>
-            <h2 className="mt-2 text-2xl font-semibold text-card-foreground">Tactical Editor</h2>
-            <p className="mt-2 text-sm text-muted-foreground">
-              Construye ejercicios de porteros con fondos de cancha, dibujo libre, materiales del club, texto y elementos
-              tacticos exportables a PNG.
-            </p>
-          </div>
+      
+      <div className={isMenuCollapsed ? "grid gap-4 xl:grid-cols-[72px_minmax(0,1fr)]" : "grid gap-4 xl:grid-cols-[420px_minmax(0,1fr)]"}>
+        <aside className="rounded-[28px] border border-border bg-card shadow-sm">
+          <div className="flex min-h-190">
+            <div className="w-18 border-r border-border bg-muted/40 p-2">
+              <button
+                type="button"
+                onClick={() => setIsMenuCollapsed((current) => !current)}
+                className="mb-2 w-full rounded-xl border border-border bg-background px-2 py-2 text-xs font-medium text-foreground hover:bg-muted flex justify-center"
+                title={isMenuCollapsed ? "Abrir menu" : "Colapsar menu"}
+              >
+                {isMenuCollapsed ? <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path stroke="none" d="M0 0h24v24H0z" fill="none"/><path d="M4 6a2 2 0 0 1 2 -2h12a2 2 0 0 1 2 2v12a2 2 0 0 1 -2 2h-12a2 2 0 0 1 -2 -2l0 -12" /><path d="M9 4v16" /><path d="M14 10l2 2l-2 2" /></svg> 
+                : <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path stroke="none" d="M0 0h24v24H0z" fill="none"/><path d="M4 6a2 2 0 0 1 2 -2h12a2 2 0 0 1 2 2v12a2 2 0 0 1 -2 2h-12a2 2 0 0 1 -2 -2l0 -12" /><path d="M9 4v16" /><path d="M15 10l-2 2l2 2" /></svg>}
+              </button>
 
-          <div className="flex flex-wrap items-center gap-2">
-            <button
-              type="button"
-              onClick={() => setToolMode("select")}
-              className={`rounded-full px-4 py-2 text-sm font-medium transition ${
-                toolMode === "select" ? "bg-primary text-primary-foreground" : "border border-border bg-background text-foreground hover:bg-muted"
-              }`}
-            >
-              Seleccionar
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                setToolMode("draw");
-                setActivePanel("draw");
-              }}
-              className={`rounded-full px-4 py-2 text-sm font-medium transition ${
-                toolMode === "draw" ? "bg-primary text-primary-foreground" : "border border-border bg-background text-foreground hover:bg-muted"
-              }`}
-            >
-              Dibujo libre
-            </button>
-            <button
-              type="button"
-              onClick={deleteSelected}
-              disabled={!selectedId}
-              className="rounded-full border border-border px-4 py-2 text-sm text-foreground transition hover:bg-muted disabled:cursor-not-allowed disabled:opacity-40"
-            >
-              Eliminar seleccionado
-            </button>
-            <button
-              type="button"
-              onClick={() => setDrawings((current) => current.slice(0, -1))}
-              disabled={drawings.length === 0}
-              className="rounded-full border border-border px-4 py-2 text-sm text-foreground transition hover:bg-muted disabled:cursor-not-allowed disabled:opacity-40"
-            >
-              Deshacer trazo
-            </button>
-            <button
-              type="button"
-              onClick={clearBoard}
-              className="rounded-full border border-border px-4 py-2 text-sm text-foreground transition hover:bg-muted"
-            >
-              Limpiar lienzo
-            </button>
-            <button
-              type="button"
-              onClick={exportAsPng}
-              className="rounded-full bg-foreground px-4 py-2 text-sm font-medium text-background transition hover:bg-secondary hover:text-secondary-foreground"
-            >
-              Exportar PNG
-            </button>
-          </div>
-        </div>
-      </header>
+              <div className="space-y-2">
+                {TOOL_PANELS.map((panel) => {
+                  const active = panel.id === activePanel;
 
-      <div className="grid gap-4 xl:grid-cols-[360px_minmax(0,1fr)]">
-        <aside className="rounded-[28px] border border-border bg-card p-4 shadow-sm">
-          <div className="grid grid-cols-2 gap-2 sm:grid-cols-5 xl:grid-cols-1">
-            {TOOL_PANELS.map((panel) => {
-              const active = panel.id === activePanel;
+                  return (
+                    <button
+                      key={panel.id}
+                      type="button"
+                      onClick={() => {
+                        setActivePanel(panel.id);
+                        setIsMenuCollapsed(false);
+                      }}
+                      className={`w-full rounded-xl px-2 py-3 text-center text-[11px] font-medium transition ${
+                        active ? "bg-primary text-primary-foreground" : "border border-border bg-background text-foreground hover:bg-muted"
+                      }`}
+                      title={panel.label}
+                    >
+                      <span className="flex items-center justify-center">{renderRailIcon(panel.id)}</span>
+                      <span className="sr-only">{panel.label}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
 
-              return (
-                <button
-                  key={panel.id}
-                  type="button"
-                  onClick={() => setActivePanel(panel.id)}
-                  className={`rounded-2xl px-3 py-3 text-left text-sm font-medium transition ${
-                    active ? "bg-primary text-primary-foreground" : "border border-border bg-background text-foreground hover:bg-muted"
-                  }`}
-                >
-                  {panel.label}
-                </button>
-              );
-            })}
-          </div>
-
-          <div className="mt-4 space-y-4">
+            {!isMenuCollapsed ? (
+              <div className="flex-1 p-4 space-y-4">
             {activePanel === "backgrounds" ? (
               <div className="space-y-3">
                 <div>
@@ -840,47 +1000,6 @@ export function TacticalEditorClient({ backgrounds, shapeGroups }: TacticalEdito
                     );
                   })}
                 </div>
-              </div>
-            ) : null}
-
-            {activePanel === "draw" ? (
-              <div className="space-y-4">
-                <div>
-                  <h3 className="text-sm font-semibold text-card-foreground">Dibujo libre</h3>
-                  <p className="mt-1 text-xs text-muted-foreground">Traza recorridos, coberturas o correcciones a mano sobre la escena.</p>
-                </div>
-
-                <label className="flex flex-col gap-2">
-                  <span className="text-xs uppercase tracking-[0.12em] text-muted-foreground">Color</span>
-                  <input
-                    type="color"
-                    value={drawColor}
-                    onChange={(event) => setDrawColor(event.target.value)}
-                    className="h-11 w-full rounded-xl border border-border bg-background p-1"
-                  />
-                </label>
-
-                <label className="flex flex-col gap-2">
-                  <span className="text-xs uppercase tracking-[0.12em] text-muted-foreground">Grosor</span>
-                  <input
-                    type="range"
-                    min={2}
-                    max={14}
-                    step={1}
-                    value={drawSize}
-                    onChange={(event) => setDrawSize(Number(event.target.value))}
-                    className="accent-primary"
-                  />
-                  <span className="text-sm text-muted-foreground">{drawSize}px</span>
-                </label>
-
-                <button
-                  type="button"
-                  onClick={() => setToolMode("draw")}
-                  className="w-full rounded-2xl bg-primary px-4 py-3 text-sm font-medium text-primary-foreground transition hover:bg-secondary hover:text-secondary-foreground"
-                >
-                  Activar modo dibujo
-                </button>
               </div>
             ) : null}
 
@@ -989,13 +1108,6 @@ export function TacticalEditorClient({ backgrounds, shapeGroups }: TacticalEdito
                   </button>
                   <button
                     type="button"
-                    onClick={() => addArrowElement("curve")}
-                    className="rounded-2xl border border-border bg-background px-3 py-3 text-sm text-foreground transition hover:bg-muted"
-                  >
-                    Recorrido curvo
-                  </button>
-                  <button
-                    type="button"
                     onClick={addLineElement}
                     className="rounded-2xl border border-border bg-background px-3 py-3 text-sm text-foreground transition hover:bg-muted"
                   >
@@ -1056,6 +1168,102 @@ export function TacticalEditorClient({ backgrounds, shapeGroups }: TacticalEdito
               </div>
             ) : null}
 
+            {activePanel === "layers" ? (
+              <div className="space-y-4">
+                <div>
+                  <h3 className="text-sm font-semibold text-card-foreground">Layers</h3>
+                  <p className="mt-1 text-xs text-muted-foreground">Controla visibilidad, bloqueo y orden de cada elemento.</p>
+                </div>
+
+                <div className="max-h-105 space-y-2 overflow-y-auto pr-1">
+                  {orderedLayers.map((item) => {
+                      const selected = item.id === selectedId;
+                      const isDropTarget = dragOverLayerId === item.id && draggedLayerId !== item.id;
+                      const layerName = `${item.kind}-${item.id.slice(-4)}`;
+
+                      return (
+                        <div
+                          key={item.id}
+                          draggable
+                          onDragStart={() => {
+                            setDraggedLayerId(item.id);
+                            setSelectedId(item.id);
+                          }}
+                          onDragOver={(event) => {
+                            event.preventDefault();
+                            setDragOverLayerId(item.id);
+                          }}
+                          onDrop={(event) => {
+                            event.preventDefault();
+                            if (draggedLayerId) {
+                              reorderLayers(draggedLayerId, item.id);
+                            }
+                            setDraggedLayerId(null);
+                            setDragOverLayerId(null);
+                          }}
+                          onDragEnd={() => {
+                            setDraggedLayerId(null);
+                            setDragOverLayerId(null);
+                          }}
+                          className={`rounded-2xl border px-3 py-2 transition ${
+                            selected
+                              ? "border-primary bg-muted"
+                              : isDropTarget
+                                ? "border-primary/60 bg-primary/5"
+                                : "border-border bg-background"
+                          }`}
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <button
+                              type="button"
+                              onClick={() => setSelectedId(item.id)}
+                              className="text-left text-sm font-medium text-foreground"
+                            >
+                              {layerName}
+                            </button>
+
+                            <div className="flex items-center gap-1">
+                              <button
+                                type="button"
+                                onClick={() => toggleElementVisibility(item.id)}
+                                className="rounded-md border border-border px-2 py-1 text-[11px] text-foreground hover:bg-muted"
+                                title={item.visible ? "Ocultar" : "Mostrar"}
+                              >
+                                {item.visible ? "Ver" : "Off"}
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => toggleElementLock(item.id)}
+                                className="rounded-md border border-border px-2 py-1 text-[11px] text-foreground hover:bg-muted"
+                                title={item.locked ? "Desbloquear" : "Bloquear"}
+                              >
+                                {item.locked ? "Lock" : "Free"}
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => bringElementToFront(item.id)}
+                                className="rounded-md border border-border px-2 py-1 text-[11px] text-foreground hover:bg-muted"
+                                title="Traer al frente"
+                              >
+                                Front
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => sendElementToBack(item.id)}
+                                className="rounded-md border border-border px-2 py-1 text-[11px] text-foreground hover:bg-muted"
+                                title="Enviar atras"
+                              >
+                                Back
+                              </button>
+                            </div>
+                          </div>
+                        </div>
+                      );
+                    })}
+                </div>
+              </div>
+            ) : null}
+
             {selectedElement ? (
               <div className="rounded-3xl border border-border bg-background p-4">
                 <div className="flex items-center justify-between gap-2">
@@ -1072,21 +1280,54 @@ export function TacticalEditorClient({ backgrounds, shapeGroups }: TacticalEdito
                   </button>
                 </div>
 
+                <div className="mt-3 grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => bringElementToFront(selectedElement.id)}
+                    className="rounded-xl border border-border px-3 py-2 text-xs text-foreground transition hover:bg-muted"
+                  >
+                    Traer al frente
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => sendElementToBack(selectedElement.id)}
+                    className="rounded-xl border border-border px-3 py-2 text-xs text-foreground transition hover:bg-muted"
+                  >
+                    Enviar atras
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => toggleElementVisibility(selectedElement.id)}
+                    className="rounded-xl border border-border px-3 py-2 text-xs text-foreground transition hover:bg-muted"
+                  >
+                    {selectedElement.visible ? "Ocultar" : "Mostrar"}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => toggleElementLock(selectedElement.id)}
+                    className="rounded-xl border border-border px-3 py-2 text-xs text-foreground transition hover:bg-muted"
+                  >
+                    {selectedElement.locked ? "Desbloquear" : "Bloquear"}
+                  </button>
+                </div>
+
                 <div className="mt-4 grid gap-3">
-                  <label className="flex flex-col gap-2">
-                    <span className="text-xs uppercase tracking-[0.12em] text-muted-foreground">Rotacion</span>
-                    <input
-                      type="range"
-                      min={-180}
-                      max={180}
-                      value={Math.round(selectedElement.rotation)}
-                      onChange={(event) => {
-                        const rotation = Number(event.target.value);
-                        updateElement(selectedElement.id, (current) => ({ ...current, rotation }));
-                      }}
-                      className="accent-primary"
-                    />
-                  </label>
+                  {!isStrokeElement(selectedElement) ? (
+                    <label className="flex flex-col gap-2">
+                      <span className="text-xs uppercase tracking-[0.12em] text-muted-foreground">Rotacion</span>
+                      <input
+                        type="range"
+                        min={-180}
+                        max={180}
+                        value={Math.round(selectedElement.rotation)}
+                        onChange={(event) => {
+                          const rotation = Number(event.target.value);
+                          updateElement(selectedElement.id, (current) => ({ ...current, rotation }));
+                        }}
+                        className="accent-primary"
+                      />
+                    </label>
+                  ) : null}
 
                   {isTextElement(selectedElement) ? (
                     <>
@@ -1163,6 +1404,8 @@ export function TacticalEditorClient({ backgrounds, shapeGroups }: TacticalEdito
 
                   {isStrokeElement(selectedElement) ? (
                     <>
+                      <p className="rounded-xl bg-muted px-3 py-2 text-xs text-muted-foreground">Manipula en el lienzo: handle verde inicio/fin, handle azul para curva.</p>
+
                       <label className="flex flex-col gap-2">
                         <span className="text-xs uppercase tracking-[0.12em] text-muted-foreground">Color de linea</span>
                         <input
@@ -1172,6 +1415,7 @@ export function TacticalEditorClient({ backgrounds, shapeGroups }: TacticalEdito
                             const nextColor = event.target.value;
                             updateElement(selectedElement.id, (current) =>
                               current.kind === "arrow" || current.kind === "line"
+                                || current.kind === "draw"
                                 ? { ...current, stroke: nextColor }
                                 : current,
                             );
@@ -1190,7 +1434,7 @@ export function TacticalEditorClient({ backgrounds, shapeGroups }: TacticalEdito
                           onChange={(event) => {
                             const strokeWidth = Number(event.target.value);
                             updateElement(selectedElement.id, (current) =>
-                              current.kind === "arrow" || current.kind === "line"
+                              current.kind === "arrow" || current.kind === "line" || current.kind === "draw"
                                 ? { ...current, strokeWidth }
                                 : current,
                             );
@@ -1198,6 +1442,66 @@ export function TacticalEditorClient({ backgrounds, shapeGroups }: TacticalEdito
                           className="accent-primary"
                         />
                       </label>
+
+                      <label className="flex flex-col gap-2">
+                        <span className="text-xs uppercase tracking-[0.12em] text-muted-foreground">Tipo de linea</span>
+                        <select
+                          value={selectedElement.pattern}
+                          onChange={(event) => {
+                            const pattern = event.target.value as LinePattern;
+                            updateElement(selectedElement.id, (current) =>
+                              isStrokeElement(current) ? { ...current, pattern } : current,
+                            );
+                          }}
+                          className="rounded-2xl border border-border bg-card px-3 py-3 text-sm text-foreground outline-none transition focus:ring-2 focus:ring-primary"
+                        >
+                          <option value="solid">Solida</option>
+                          <option value="dashed">Punteada</option>
+                          <option value="dotted">Puntos</option>
+                          <option value="discontinuous">Discontinua</option>
+                        </select>
+                      </label>
+
+                      <label className="flex flex-col gap-2">
+                        <span className="text-xs uppercase tracking-[0.12em] text-muted-foreground">Punta inicio</span>
+                        <select
+                          value={selectedElement.startHead}
+                          onChange={(event) => {
+                            const startHead = event.target.value as ArrowHeadType;
+                            updateElement(selectedElement.id, (current) =>
+                              isStrokeElement(current) ? { ...current, startHead } : current,
+                            );
+                          }}
+                          className="rounded-2xl border border-border bg-card px-3 py-3 text-sm text-foreground outline-none transition focus:ring-2 focus:ring-primary"
+                        >
+                          <option value="none">Sin punta</option>
+                          <option value="triangle">Triangulo</option>
+                          <option value="circle">Circulo</option>
+                          <option value="square">Cuadrado</option>
+                          <option value="bar">Barra</option>
+                        </select>
+                      </label>
+
+                      <label className="flex flex-col gap-2">
+                        <span className="text-xs uppercase tracking-[0.12em] text-muted-foreground">Punta final</span>
+                        <select
+                          value={selectedElement.endHead}
+                          onChange={(event) => {
+                            const endHead = event.target.value as ArrowHeadType;
+                            updateElement(selectedElement.id, (current) =>
+                              isStrokeElement(current) ? { ...current, endHead } : current,
+                            );
+                          }}
+                          className="rounded-2xl border border-border bg-card px-3 py-3 text-sm text-foreground outline-none transition focus:ring-2 focus:ring-primary"
+                        >
+                          <option value="none">Sin punta</option>
+                          <option value="triangle">Triangulo</option>
+                          <option value="circle">Circulo</option>
+                          <option value="square">Cuadrado</option>
+                          <option value="bar">Barra</option>
+                        </select>
+                      </label>
+                      
                     </>
                   ) : null}
 
@@ -1241,36 +1545,86 @@ export function TacticalEditorClient({ backgrounds, shapeGroups }: TacticalEdito
                 Selecciona un elemento para editarlo o usa Delete para quitarlo rapidamente.
               </div>
             )}
+              </div>
+            ) : null}
           </div>
         </aside>
 
         <div className="space-y-3">
-          <div className="rounded-[28px] border border-border bg-card p-3 shadow-sm">
+          <div className="rounded-[28px] border border-border bg-card p-3 shadow-sm space-y-2">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div className="flex flex-wrap items-center gap-2 text-sm text-muted-foreground">
-                <span className="rounded-full bg-muted px-3 py-1">Modo: {toolMode === "draw" ? "Dibujo libre" : "Seleccion"}</span>
                 <span className="rounded-full bg-muted px-3 py-1">Fondo: {backgrounds.find((item) => item.src === backgroundSrc)?.name ?? "Sin fondo"}</span>
                 <span className="rounded-full bg-muted px-3 py-1">Elementos: {elements.length}</span>
-                <span className="rounded-full bg-muted px-3 py-1">Trazos: {drawings.length}</span>
               </div>
-              <p className="text-xs uppercase tracking-[0.12em] text-muted-foreground">Arrastra, rota y escala con los tiradores del elemento</p>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() => selectedId && bringElementToFront(selectedId)}
+                disabled={!selectedId}
+                className="rounded-full border border-border px-4 py-2 text-sm text-foreground transition hover:bg-muted disabled:cursor-not-allowed disabled:opacity-40"
+              >
+                Traer al frente
+              </button>
+              <button
+                type="button"
+                onClick={() => selectedId && sendElementToBack(selectedId)}
+                disabled={!selectedId}
+                className="rounded-full border border-border px-4 py-2 text-sm text-foreground transition hover:bg-muted disabled:cursor-not-allowed disabled:opacity-40"
+              >
+                Enviar atras
+              </button>
+              <button
+                type="button"
+                onClick={deleteSelected}
+                disabled={!selectedId}
+                className="rounded-full border border-border px-4 py-2 text-sm text-foreground transition hover:bg-muted disabled:cursor-not-allowed disabled:opacity-40"
+              >
+                Eliminar seleccionado
+              </button>
+              <button
+                type="button"
+                onClick={clearBoard}
+                className="rounded-full border border-border px-4 py-2 text-sm text-foreground transition hover:bg-muted"
+              >
+                Limpiar lienzo
+              </button>
+              <button
+                type="button"
+                onClick={exportAsPng}
+                className="rounded-full bg-foreground px-4 py-2 text-sm font-medium text-background transition hover:bg-secondary hover:text-secondary-foreground"
+              >
+                Exportar PNG
+              </button>
             </div>
           </div>
 
-          <div ref={containerRef} className="rounded-4xl border border-border bg-[linear-gradient(135deg,#f8fafc_0%,#eef4db_100%)] p-3 shadow-sm">
+          <div ref={containerRef} className="relative">
+            {selectedElement ? (
+              <div className="pointer-events-none absolute right-3 top-3 z-20 flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => bringElementToFront(selectedElement.id)}
+                  className="pointer-events-auto rounded-full border border-border bg-background/95 px-3 py-1.5 text-xs font-medium text-foreground shadow-sm backdrop-blur hover:bg-muted"
+                >
+                  Frente
+                </button>
+                <button
+                  type="button"
+                  onClick={() => sendElementToBack(selectedElement.id)}
+                  className="pointer-events-auto rounded-full border border-border bg-background/95 px-3 py-1.5 text-xs font-medium text-foreground shadow-sm backdrop-blur hover:bg-muted"
+                >
+                  Atras
+                </button>
+              </div>
+            ) : null}
             <Stage
               ref={(node) => {
                 stageRef.current = node;
               }}
               width={stageSize.width}
               height={stageSize.height}
-              style={{ borderRadius: 24, background: "#eef2e2" }}
-              onMouseDown={handleStageMouseDown}
-              onMouseMove={handleStageMouseMove}
-              onMouseUp={handleStageMouseUp}
-              onTouchStart={handleStageMouseDown}
-              onTouchMove={handleStageMouseMove}
-              onTouchEnd={handleStageMouseUp}
               onClick={handleStageClick}
               onTap={handleStageClick}
             >
@@ -1291,20 +1645,7 @@ export function TacticalEditorClient({ backgrounds, shapeGroups }: TacticalEdito
                   />
                 ) : null}
 
-                <Rect x={0} y={0} width={stageSize.width} height={stageSize.height} stroke="rgba(15,23,42,0.16)" strokeWidth={2} cornerRadius={20} />
-
-                {drawings.map((stroke) => (
-                  <Line
-                    key={stroke.id}
-                    points={stroke.points}
-                    stroke={stroke.stroke}
-                    strokeWidth={stroke.strokeWidth}
-                    tension={0.35}
-                    lineCap="round"
-                    lineJoin="round"
-                    globalCompositeOperation="source-over"
-                  />
-                ))}
+                <Rect x={0} y={0} width={stageSize.width} height={stageSize.height} stroke="rgba(15,23,42,0.16)" strokeWidth={2} />
 
                 {elements.map((element) => renderElement(element))}
 
