@@ -82,6 +82,13 @@ export const DASHBOARD_NAV_ITEMS: DashboardNavItem[] = [
     openapiPath: "/api/training-sessions",
   },
   {
+    href: "/tactical-editor",
+    label: "Tactical Editor",
+    section: "training",
+    roles: ["SUPER_ADMIN", "TENANT_ADMIN", "COACH", "ASSISTANT_COACH", "READONLY"],
+    implemented: true,
+  },
+  {
     href: "/attendance",
     label: "Attendance",
     section: "training",

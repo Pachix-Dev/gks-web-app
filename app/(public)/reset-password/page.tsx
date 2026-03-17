@@ -2,16 +2,18 @@
 
 import { zodResolver } from "@hookform/resolvers/zod";
 import Link from "next/link";
-import { useSearchParams } from "next/navigation";
-import { useEffect, useState } from "react";
+import { useRouter, useSearchParams } from "next/navigation";
+import { Suspense, useEffect, useState } from "react";
 import { useForm } from "react-hook-form";
 import { resetPasswordRequest } from "@/lib/api/auth";
 import { ResetPasswordFormValues, resetPasswordSchema } from "@/features/auth/schemas/self-service";
 import { sileo } from "sileo";
 
-export default function ResetPasswordPage() {
+function ResetPasswordPageContent() {
+  const router = useRouter();
   const params = useSearchParams();
   const tokenFromUrl = params.get("token") || "";
+  const emailFromUrl = params.get("email") || "";
   const [isSubmitting, setIsSubmitting] = useState(false);
 
   const form = useForm<ResetPasswordFormValues>({
@@ -35,6 +37,7 @@ export default function ResetPasswordPage() {
       await resetPasswordRequest({ token: values.token, newPassword: values.newPassword });
       sileo.success({ title: "Contrasena restablecida" });
       form.reset({ token: "", newPassword: "", confirmPassword: "" });
+      router.push(`/login?status=password-reset&email=${encodeURIComponent(emailFromUrl)}`);
     } catch (error) {
       const message = error instanceof Error ? error.message : "No se pudo restablecer la contrasena.";
       sileo.error({ title: "Error de reseteo", description: message });
@@ -100,5 +103,13 @@ export default function ResetPasswordPage() {
         </p>
       </div>
     </div>
+  );
+}
+
+export default function ResetPasswordPage() {
+  return (
+    <Suspense fallback={<div className="grid min-h-screen place-items-center bg-muted p-6 text-sm text-muted-foreground">Cargando...</div>}>
+      <ResetPasswordPageContent />
+    </Suspense>
   );
 }

@@ -2,27 +2,62 @@
 
 import { zodResolver } from "@hookform/resolvers/zod";
 import Link from "next/link";
-import { useEffect, useMemo, useState } from "react";
+import { Suspense, useEffect, useMemo, useState } from "react";
 import { useForm } from "react-hook-form";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useAuth } from "@/features/auth/use-auth";
 import { LoginFormValues, loginSchema } from "@/features/auth/schemas/self-service";
 import { sileo } from "sileo";
 
-export default function LoginPage() {
+function LoginPageContent() {
   const router = useRouter();
   const params = useSearchParams();
   const nextPath = useMemo(() => params.get("next") || "/dashboard", [params]);
+  const status = useMemo(() => params.get("status") || "", [params]);
+  const emailHint = useMemo(() => params.get("email") || "", [params]);
   const { isAuthenticated, login } = useAuth();
   const [isSubmitting, setIsSubmitting] = useState(false);
 
   const form = useForm<LoginFormValues>({
     resolver: zodResolver(loginSchema),
     defaultValues: {
-      email: "",
+      email: emailHint,
       password: "",
     },
   });
+
+  useEffect(() => {
+    if (!emailHint) {
+      return;
+    }
+
+    form.setValue("email", emailHint);
+  }, [emailHint, form]);
+
+  useEffect(() => {
+    if (!status) {
+      return;
+    }
+
+    if (status === "registered") {
+      sileo.success({ title: "Registro completado", description: "Ahora puedes iniciar sesion." });
+      return;
+    }
+
+    if (status === "verified") {
+      sileo.success({ title: "Email verificado", description: "Inicia sesion para continuar." });
+      return;
+    }
+
+    if (status === "password-reset") {
+      sileo.success({ title: "Contrasena actualizada", description: "Inicia sesion con tu nueva contrasena." });
+      return;
+    }
+
+    if (status === "reset-requested") {
+      sileo.info({ title: "Revisa tu correo", description: "Usa el token para restablecer tu contrasena." });
+    }
+  }, [status]);
 
   useEffect(() => {
     if (isAuthenticated) {
@@ -97,13 +132,20 @@ export default function LoginPage() {
           >
             {isSubmitting ? "Entrando..." : "Entrar"}
           </button>
-
-                     
+          
             <p className="text-xs text-center">Al iniciar sesión, acepta nuestros Términos y Política de privacidad.</p>                       
           
         </form>
       </div>
     </div>
+  );
+}
+
+export default function LoginPage() {
+  return (
+    <Suspense fallback={<div className="grid min-h-screen place-items-center bg-muted p-6 text-sm text-muted-foreground">Cargando...</div>}>
+      <LoginPageContent />
+    </Suspense>
   );
 }
 

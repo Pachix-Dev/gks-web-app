@@ -2,6 +2,7 @@
 
 import { zodResolver } from "@hookform/resolvers/zod";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { useForm } from "react-hook-form";
 import { forgotPasswordRequest } from "@/lib/api/auth";
@@ -9,6 +10,7 @@ import { EmailOnlyFormValues, emailOnlySchema } from "@/features/auth/schemas/se
 import { sileo } from "sileo";
 
 export default function ForgotPasswordPage() {
+  const router = useRouter();
   const [isSubmitting, setIsSubmitting] = useState(false);
 
   const form = useForm<EmailOnlyFormValues>({
@@ -22,6 +24,7 @@ export default function ForgotPasswordPage() {
       await forgotPasswordRequest(values);
       sileo.success({ title: "Solicitud enviada", description: "Si el email existe, recibiras instrucciones." });
       form.reset();
+      router.push(`/login?status=reset-requested&email=${encodeURIComponent(values.email)}`);
     } catch (error) {
       const message = error instanceof Error ? error.message : "No se pudo procesar la solicitud.";
       sileo.error({ title: "Error", description: message });

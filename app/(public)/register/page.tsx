@@ -2,6 +2,7 @@
 
 import { zodResolver } from "@hookform/resolvers/zod";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { useForm } from "react-hook-form";
 import { registerTenantRequest } from "@/lib/api/auth";
@@ -9,6 +10,7 @@ import { RegisterFormValues, registerSchema } from "@/features/auth/schemas/self
 import { sileo } from "sileo";
 
 export default function RegisterPage() {
+  const router = useRouter();
   const [isSubmitting, setIsSubmitting] = useState(false);
 
   const form = useForm<RegisterFormValues>({
@@ -32,6 +34,7 @@ export default function RegisterPage() {
         description: result.verificationRequired ? "Revisa tu correo para verificar tu cuenta." : "Cuenta creada exitosamente.",
       });
       form.reset();
+      router.push(`/login?status=registered&email=${encodeURIComponent(values.email)}`);
     } catch (error) {
       const message = error instanceof Error ? error.message : "No se pudo completar el registro.";
       sileo.error({ title: "Error de registro", description: message });

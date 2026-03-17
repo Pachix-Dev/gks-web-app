@@ -2,16 +2,18 @@
 
 import { zodResolver } from "@hookform/resolvers/zod";
 import Link from "next/link";
-import { useSearchParams } from "next/navigation";
-import { useEffect, useState } from "react";
+import { useRouter, useSearchParams } from "next/navigation";
+import { Suspense, useEffect, useState } from "react";
 import { useForm } from "react-hook-form";
 import { confirmEmailVerification, requestEmailVerification } from "@/lib/api/auth";
 import { EmailOnlyFormValues, emailOnlySchema, VerifyEmailFormValues, verifyEmailSchema } from "@/features/auth/schemas/self-service";
 import { sileo } from "sileo";
 
-export default function VerifyEmailPage() {
+function VerifyEmailPageContent() {
+  const router = useRouter();
   const params = useSearchParams();
   const tokenFromUrl = params.get("token") || "";
+  const emailFromUrl = params.get("email") || "";
 
   const [isConfirming, setIsConfirming] = useState(false);
   const [isRequesting, setIsRequesting] = useState(false);
@@ -23,7 +25,7 @@ export default function VerifyEmailPage() {
 
   const requestForm = useForm<EmailOnlyFormValues>({
     resolver: zodResolver(emailOnlySchema),
-    defaultValues: { email: "" },
+    defaultValues: { email: emailFromUrl },
   });
 
   useEffect(() => {
@@ -32,11 +34,18 @@ export default function VerifyEmailPage() {
     }
   }, [confirmForm, tokenFromUrl]);
 
+  useEffect(() => {
+    if (emailFromUrl) {
+      requestForm.setValue("email", emailFromUrl);
+    }
+  }, [emailFromUrl, requestForm]);
+
   const onConfirm = async (values: VerifyEmailFormValues) => {
     setIsConfirming(true);
     try {
       await confirmEmailVerification(values);
       sileo.success({ title: "Email verificado" });
+      router.push(`/login?status=verified&email=${encodeURIComponent(requestForm.getValues("email") || "")}`);
     } catch (error) {
       const message = error instanceof Error ? error.message : "No se pudo verificar el email.";
       sileo.error({ title: "Error de verificacion", description: message });
@@ -108,5 +117,13 @@ export default function VerifyEmailPage() {
         </p>
       </div>
     </div>
+  );
+}
+
+export default function VerifyEmailPage() {
+  return (
+    <Suspense fallback={<div className="grid min-h-screen place-items-center bg-muted p-6 text-sm text-muted-foreground">Cargando...</div>}>
+      <VerifyEmailPageContent />
+    </Suspense>
   );
 }

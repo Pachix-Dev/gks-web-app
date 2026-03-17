@@ -146,7 +146,10 @@ export function UsersClient() {
     await sileo.promise(createMutation.mutateAsync(values), {
       loading: { title: "Creando usuario" },
       success: { title: "Usuario creado", description: values.fullName },
-      error: { title: "Error al crear usuario" },
+      error: (err: unknown) => ({
+        title: "Error al crear usuario",
+        description: (err as Error).message,
+      }),
     });
     closeForm();
   };
@@ -157,7 +160,10 @@ export function UsersClient() {
     await sileo.promise(updateMutation.mutateAsync({ id: editingId, payload: values }), {
       loading: { title: "Actualizando usuario" },
       success: { title: "Usuario actualizado", description: values.fullName },
-      error: { title: "Error al actualizar usuario" },
+      error: (error: unknown) => ({
+        title: "Error al actualizar usuario",
+        description: error instanceof Error ? error.message : "No se pudo actualizar usuario.",
+      }),
     });
     closeForm();
   };
@@ -169,7 +175,10 @@ export function UsersClient() {
     await sileo.promise(deleteMutation.mutateAsync(id), {
       loading: { title: "Eliminando usuario" },
       success: { title: "Usuario eliminado", description: name },
-      error: { title: "Error al eliminar usuario" },
+      error: (error: unknown) => ({
+        title: "Error al eliminar usuario",
+        description: error instanceof Error ? error.message : "No se pudo eliminar usuario.",
+      }),
     });
   };
 

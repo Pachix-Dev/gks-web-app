@@ -984,7 +984,6 @@ Build in this order:
 - dashboard shell
 - users
 - goalkeepers
-- coaches
 - teams
 
 ### Phase 2

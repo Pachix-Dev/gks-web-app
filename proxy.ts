@@ -7,10 +7,10 @@ function isPublicPath(pathname: string) {
 }
 
 function isAssetPath(pathname: string) {
-  return pathname.startsWith("/_next") || pathname.startsWith("/favicon") || pathname.startsWith("/public");
+  return pathname.startsWith("/_next") || pathname.startsWith("/favicon") || pathname.startsWith("/public") || pathname.startsWith("/editor-assets");
 }
 
-export function middleware(request: NextRequest) {
+export function proxy(request: NextRequest) {
   const pathname = request.nextUrl.pathname;
 
   if (isAssetPath(pathname)) {
@@ -35,5 +35,5 @@ export function middleware(request: NextRequest) {
 }
 
 export const config = {
-  matcher: ["/((?!api|_next/static|_next/image|favicon.ico).*)"],
+  matcher: ["/((?!api|_next/static|_next/image|favicon.ico|editor-assets).*)"],
 };
